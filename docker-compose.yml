@@ -1,0 +1,77 @@
+# ======================================================================
+# STATUS 200 — one command to rule them all:  docker compose up
+# Services: postgres · chromadb · backend (FastAPI) · frontend (Streamlit)
+# ======================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: s200_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-status200}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-status200pass}
+      POSTGRES_DB: ${POSTGRES_DB:-status200}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-status200} -d ${POSTGRES_DB:-status200}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  chromadb:
+    image: chromadb/chroma:0.5.20
+    container_name: s200_chromadb
+    restart: unless-stopped
+    environment:
+      IS_PERSISTENT: "TRUE"
+      ANONYMIZED_TELEMETRY: "FALSE"
+    ports:
+      - "8001:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+
+  backend:
+    build: ./backend
+    container_name: s200_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      chromadb:
+        condition: service_started
+    env_file:
+      - .env
+    environment:
+      # Override hosts so containers talk to each other by service name.
+      POSTGRES_HOST: postgres
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: "8000"
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-status200}:${POSTGRES_PASSWORD:-status200pass}@postgres:5432/${POSTGRES_DB:-status200}
+      SEED_ON_START: ${SEED_ON_START:-true}
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads:/data/uploads
+    extra_hosts:
+      # Lets the backend reach an Ollama server running on the host machine.
+      - "host.docker.internal:host-gateway"
+
+  frontend:
+    build: ./frontend
+    container_name: s200_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      API_BASE_URL: http://backend:8000
+    ports:
+      - "8501:8501"
+
+volumes:
+  pgdata:
+  chroma_data:
+  uploads:
